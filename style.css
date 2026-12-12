@@ -438,3 +438,79 @@ body {
 
 .nota-creditos { font-size: 11px; color: var(--texto-mutado); margin: -4px 0 8px; }
 .nota-creditos.sobre { color: var(--tec-azul); font-weight: 600; }
+
+
+/* =====================================================================
+   ADAPTATIVO: se ajusta a cualquier tamaño de pantalla
+   ===================================================================== */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.app-contenedor-global { width: 100%; }
+@supports (height: 100dvh) { body, .app-contenedor-global { height: 100dvh; } }
+
+/* Fluido en cualquier ancho */
+.panel-izquierdo { width: clamp(260px, 24vw, 340px); }
+.panel-derecho { min-width: 0; padding: 30px clamp(20px, 3vw, 56px); }
+.grid-materias { grid-template-columns: repeat(auto-fill, minmax(min(100%, 295px), 1fr)); }
+.workspace-header { flex-wrap: wrap; }
+.workspace-header h2 { min-width: 0; overflow-wrap: anywhere; }
+select { max-width: 100%; text-overflow: ellipsis; }
+.modal-content { max-height: 92vh; max-height: 92dvh; overflow-y: auto; }
+
+/* Pantallas muy grandes: el contenido no se estira de más */
+@media (min-width: 1700px) { .panel-derecho > * { max-width: 1500px; } }
+
+/* Teléfono horizontal o ventanas bajitas */
+@media (max-height: 500px) { .topbar { height: 44px; } }
+
+/* Tablet */
+@media (max-width: 1100px) {
+    .panel-derecho { padding: 24px 22px; }
+}
+
+/* Tablet vertical y teléfono: una sola columna, toda la página se desplaza */
+@media (max-width: 860px) {
+    body, .app-contenedor-global { height: auto; overflow: visible; }
+    .app-contenedor-global { min-height: 100vh; }
+    .topbar { position: sticky; top: 0; padding: 0 16px; }
+
+    .piso-superior { flex-direction: column; gap: 12px; padding: 14px 16px 32px; overflow: visible; }
+
+    /* Se reordena para que la lista de materias quede arriba de los cálculos */
+    .panel-izquierdo { display: contents; }
+    .selector-plan   { order: 1; }
+    .estado-creditos { order: 2; }
+    .panel-derecho   { order: 3; flex: none; padding: 8px 0 0; overflow: visible; background: none; }
+    #btn-abrir-modal { order: 4; }
+    #panel-calculo   { order: 5; }
+    #panel-predicciones { order: 6; }
+    #btn-resetear    { order: 7; }
+    .panel-izquierdo > [style*="flex:1"] { display: none; }
+
+    /* Evita el zoom automático de iOS al tocar un campo */
+    input[type="text"], input[type="number"], select { font-size: 16px; }
+}
+
+/* Teléfonos */
+@media (max-width: 560px) {
+    .topbar-subtitulo { display: none; }
+    .topbar-badge { font-size: 10px; padding: 2px 8px; }
+    .workspace-header h2 { font-size: 18px; }
+    .materia-card { padding: 14px 14px 10px; }
+    .modal-content { padding: 22px 18px; }
+}
+@media (max-width: 360px) {
+    .topbar { padding: 0 12px; }
+    .topbar-logo-mark { display: none; }
+    .piso-superior { padding: 10px 10px 28px; }
+}
+
+/* Pantallas táctiles: zonas de toque más cómodas */
+@media (pointer: coarse) {
+    .btn-delete-materia, .btn-reemplazar-materia { padding: 8px 10px; }
+    .slider-container input[type="range"] { height: 28px; }
+    .chk-pendiente-label { padding: 4px 0; }
+    .chk-pendiente-label input { width: 18px; height: 18px; }
+    .item-quitada button { padding: 8px 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
