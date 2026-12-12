@@ -1,3 +1,11 @@
+// Aviso claro si planes.js no se subió junto con el resto de los archivos
+if (typeof PLANES === 'undefined') {
+    document.getElementById('vacio-state').style.display = 'block';
+    document.getElementById('vacio-titulo').textContent = 'No se encontró planes.js';
+    document.getElementById('vacio-texto').textContent = 'Sube el archivo planes.js a la misma carpeta que index.html y recarga la página.';
+    throw new Error('planes.js no está cargado');
+}
+
 // ================== CONFIGURACIÓN ==================
 const STORAGE_KEY = 'promediaTecV3';
 
