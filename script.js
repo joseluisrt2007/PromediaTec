@@ -1,235 +1,351 @@
-// --- CONFIGURACIÓN DE MATERIAS ESTÁNDAR POR DEFAULT (18 créditos totales) ---
-const materiasDefault = [
-    { id: 101, nombre: "Materia Optativa", tipo: "optativa", creditos: 3, calificacion: 0, esPendiente: true },
-    { id: 102, nombre: "Bloque 1", tipo: "bloque", creditos: 3, calificacion: 0, esPendiente: true },
-    { id: 103, nombre: "Bloque 2", tipo: "bloque", creditos: 3, calificacion: 0, esPendiente: true },
-    { id: 104, nombre: "Bloque 3", tipo: "bloque", creditos: 3, calificacion: 0, esPendiente: true },
-    { id: 105, nombre: "Materia 10 Semanas", tipo: "semana10", creditos: 2, calificacion: 0, esPendiente: true },
-    { id: 106, nombre: "Materia 5 Semanas W1", tipo: "semana5", creditos: 1, calificacion: 0, esPendiente: true },
-    { id: 107, nombre: "Materia 5 Semanas W2", tipo: "semana5", creditos: 1, calificacion: 0, esPendiente: true },
-    { id: 108, nombre: "Materia 5 Semanas W3", tipo: "semana5", creditos: 1, calificacion: 0, esPendiente: true },
-    { id: 109, nombre: "Materia 5 Semanas W4", tipo: "semana5", creditos: 1, calificacion: 0, esPendiente: true }
-];
+// ================== CONFIGURACIÓN ==================
+const STORAGE_KEY = 'promediaTecV3';
 
-let materias = JSON.parse(localStorage.getItem('materiasTec21'));
-if (!materias || materias.length === 0) {
-    materias = [...materiasDefault];
-    localStorage.setItem('materiasTec21', JSON.stringify(materias));
+// ================== ESTADO ==================
+let guardado = {};
+try { guardado = JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; } catch (e) { guardado = {}; }
+guardado.semestres = guardado.semestres || {};   // { "modelo|carrera|sem": { materias, quitadas } }
+guardado.sel = guardado.sel || {};
+
+let sel = { modelo: guardado.sel.modelo || 'tec21', carrera: guardado.sel.carrera || '', semestre: String(guardado.sel.semestre || '1') };
+let materias = [];
+let quitadas = [];
+let modalModo = { accion: 'agregar', id: null };
+
+// ================== REFERENCIAS DOM ==================
+const $ = id => document.getElementById(id);
+const modal = $('modal-formulario'), form = $('materia-form');
+const selModelo = $('sel-modelo'), selCarrera = $('sel-carrera'), selSemestre = $('sel-semestre');
+const btnAgregar = $('btn-abrir-modal');
+const gridMaterias = $('lista-materias-cards'), listaQuitadas = $('lista-quitadas');
+const contenedorResultado = $('contenedor-resultado'), resultadoPrediccion = $('resultado-prediccion');
+
+// ================== UTILIDADES ==================
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const r2 = n => Math.round(n * 100) / 100;
+const sumaCreditos = arr => r2(arr.reduce((s, m) => s + m.creditos, 0));
+const nombreTipo = t => ({ bloque: 'Bloque', optativa: 'Optativa', materia: 'Materia' }[t] || 'Materia');
+const etiquetaPeriodo = k => k === 'PI' ? 'Periodo intensivo' : String(k).startsWith('T') ? `Trimestre ${String(k).slice(1)}` : `Semestre ${k}`;
+const ordenPeriodo = k => k === 'PI' ? 2000 : String(k).startsWith('T') ? 1000 + Number(String(k).slice(1)) : Number(k);
+const claveSem = () => `${sel.modelo}|${sel.carrera}|${sel.semestre}`;
+
+function persistir() {
+    guardado.sel = sel;
+    guardado.ultimo = guardado.ultimo || {};
+    guardado.ultimo[sel.modelo] = { carrera: sel.carrera, semestre: sel.semestre };
+    guardado.semestres[claveSem()] = { materias, quitadas };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(guardado));
 }
 
-const creditosPorTipo = { optativa: 3, bloque: 3, semana5: 1, semana10: 2 };
-
-const modal = document.getElementById('modal-formulario');
-const btnAbrirModal = document.getElementById('btn-abrir-modal');
-const btnCerrarModal = document.getElementById('btn-cerrar-modal');
-const form = document.getElementById('materia-form');
-const btnResetear = document.getElementById('btn-resetear');
-
-const vacioState = document.getElementById('vacio-state');
-const workspaceMaterias = document.getElementById('workspace-materias');
-const gridMaterias = document.getElementById('lista-materias-cards');
-const countMateriasBadge = document.getElementById('count-materias-badge');
-
-const totalCreditosTxt = document.getElementById('total-creditos');
-const barraFill = document.getElementById('barra-fill');
-const countBloqueTxt = document.getElementById('count-bloque');
-const countOptativaTxt = document.getElementById('count-optativa');
-
-const panelCalculo = document.getElementById('panel-calculo');
-const btnCalcular = document.getElementById('btn-calcular');
-const contenedorResultado = document.getElementById('contenedor-resultado');
-const promedioFinalTxt = document.getElementById('promedio-final');
-
-const panelPredicciones = document.getElementById('panel-predicciones');
-const btnPredecir = document.getElementById('btn-predecir');
-const resultadoPrediccion = document.getElementById('resultado-prediccion');
-const metaPromedioInput = document.getElementById('meta-promedio');
-
-btnAbrirModal.addEventListener('click', () => modal.style.display = 'flex');
-btnCerrarModal.addEventListener('click', () => { modal.style.display = 'none'; form.reset(); });
-
-function guardarEnLocalStorage() {
-    localStorage.setItem('materiasTec21', JSON.stringify(materias));
+// Devuelve las materias oficiales del plan (o null si no hay datos)
+function planActual() {
+    return PLANES[sel.modelo]?.carreras[sel.carrera]?.periodos[sel.semestre] || null;
+}
+function totalesDelPlan() {
+    const p = planActual() || [];
+    return {
+        creditos: r2(p.reduce((s, m) => s + m.cr, 0)),
+        bloques: p.filter(m => m.t === 'bloque').length,
+        optativas: p.filter(m => m.t === 'optativa').length
+    };
 }
 
-btnResetear.addEventListener('click', () => {
-    const confirmar = confirm("¿Estás seguro de que quieres restablecer el simulador? Se borrarán las materias personalizadas y regresará el horario predeterminado.");
-    if (confirmar) {
-        localStorage.removeItem('materiasTec21');
-        materias = [...materiasDefault];
-        guardarEnLocalStorage();
-        contenedorResultado.style.display = 'none';
-        resultadoPrediccion.innerHTML = '';
-        actualizarPantalla();
+// ================== SELECTORES ==================
+function llenarSelect(el, opciones, valor) {
+    el.innerHTML = opciones.map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('');
+    if (opciones.some(o => String(o.v) === String(valor))) el.value = valor;
+}
+
+function carrerasDisponibles() {
+    return Object.entries(PLANES[sel.modelo].carreras)
+        .map(([k, c]) => ({ v: k, l: `${k} · ${c.nombre}` }))
+        .sort((a, b) => a.l.localeCompare(b.l, 'es'));
+}
+function periodosDisponibles() {
+    const c = PLANES[sel.modelo]?.carreras[sel.carrera];
+    return c ? Object.keys(c.periodos).sort((a, b) => ordenPeriodo(a) - ordenPeriodo(b)) : [];
+}
+
+function llenarSelectores() {
+    llenarSelect(selModelo, Object.entries(PLANES).map(([k, m]) => ({ v: k, l: m.nombre })), sel.modelo);
+    const carreras = carrerasDisponibles();
+    if (!carreras.some(c => c.v === sel.carrera)) sel.carrera = carreras[0]?.v || '';
+    llenarSelect(selCarrera, carreras.length ? carreras : [{ v: '', l: 'Aún sin carreras cargadas' }], sel.carrera);
+    const pers = periodosDisponibles();
+    if (!pers.includes(sel.semestre)) sel.semestre = pers[0] || '1';
+    llenarSelect(selSemestre, pers.length ? pers.map(p => ({ v: p, l: etiquetaPeriodo(p) })) : [{ v: '', l: '—' }], sel.semestre);
+    $('badge-modelo').textContent = PLANES[sel.modelo].nombre.split(' (')[0];
+}
+
+selModelo.addEventListener('change', () => {
+    sel.modelo = selModelo.value;
+    const u = (guardado.ultimo || {})[sel.modelo] || {};
+    sel.carrera = u.carrera || ''; sel.semestre = u.semestre || '1';
+    cargarSemestre();
+});
+selCarrera.addEventListener('change', () => { sel.carrera = selCarrera.value; cargarSemestre(); });
+selSemestre.addEventListener('change', () => { sel.semestre = selSemestre.value; cargarSemestre(); });
+
+// ================== CARGA DE SEMESTRE ==================
+function cargarSemestre() {
+    llenarSelectores();
+    contenedorResultado.style.display = 'none';
+    resultadoPrediccion.innerHTML = '';
+
+    const previo = guardado.semestres[claveSem()];
+    if (previo) {
+        materias = previo.materias; quitadas = previo.quitadas;
+    } else {
+        const plan = planActual() || [];
+        materias = plan.map((m, i) => ({
+            id: 'p' + i, clave: m.c, nombre: m.n, tipo: m.t, creditos: m.cr,
+            calificacion: 0, esPendiente: true, delPlan: true
+        }));
+        quitadas = [];
     }
+    persistir();
+    actualizarPantalla();
+}
+
+// ================== ACCIONES SOBRE MATERIAS ==================
+function quitarMateria(id) {
+    const m = materias.find(x => x.id === id);
+    if (!m) return;
+    materias = materias.filter(x => x.id !== id);
+    if (m.delPlan) quitadas.push(m);   // las personalizadas simplemente se descartan
+    refrescarTrasCambio();
+}
+
+function restaurarMateria(id) {
+    const m = quitadas.find(x => x.id === id);
+    if (!m) return;
+    quitadas = quitadas.filter(x => x.id !== id);
+    materias.push(m);
+    refrescarTrasCambio();
+}
+
+function refrescarTrasCambio() {
+    persistir();
+    contenedorResultado.style.display = 'none';
+    resultadoPrediccion.innerHTML = '';
+    actualizarPantalla();
+}
+
+function llenarPicker() {
+    const c = PLANES[sel.modelo]?.carreras[sel.carrera];
+    let html = '<option value="">— Escribir otra materia —</option>';
+    if (c) {
+        Object.keys(c.periodos).filter(p => p !== sel.semestre)
+            .sort((a, b) => ordenPeriodo(a) - ordenPeriodo(b)).forEach(p => {
+                const opts = c.periodos[p].map((m, i) => ({ m, i }))
+                    .filter(({ m }) => !materias.some(x => x.clave === m.c && x.nombre === m.n));
+                if (opts.length) html += `<optgroup label="${etiquetaPeriodo(p)}">` +
+                    opts.map(({ m, i }) => `<option value="${p}|${i}">${esc(m.n)} (${m.cr} cr)</option>`).join('') + '</optgroup>';
+            });
+    }
+    $('desde-plan').innerHTML = html;
+}
+$('desde-plan').addEventListener('change', e => {
+    if (!e.target.value) return;
+    const [p, i] = e.target.value.split('|');
+    const m = PLANES[sel.modelo].carreras[sel.carrera].periodos[p][Number(i)];
+    $('nombre').value = m.n; $('tipo').value = m.t; $('creditos').value = m.cr;
 });
 
-form.addEventListener('submit', function(e) {
-    e.preventDefault();
-    const nombre = document.getElementById('nombre').value.trim();
-    const tipo = document.getElementById('tipo').value;
-    const creditos = creditosPorTipo[tipo];
-
-    const actualesBloques = materias.filter(m => m.tipo === 'bloque').length;
-    const actualesOptativas = materias.filter(m => m.tipo === 'optativa').length;
-    const actualesCreditos = materias.reduce((sum, m) => sum + m.creditos, 0);
-
-    if (tipo === 'optativa' && actualesOptativas >= 1) return alert('Límite alcanzado: Máximo 1 optativa por semestre.');
-    if (tipo === 'bloque' && actualesBloques >= 3) return alert('Límite alcanzado: Máximo 3 bloques por semestre.');
-    if (actualesCreditos + creditos > 18) return alert(`Has alcanzado el límite de 18 créditos. Créditos actuales: ${actualesCreditos}`);
-
-    const nuevaMateria = { id: Date.now(), nombre, tipo, creditos, calificacion: 0, esPendiente: true };
-    materias.push(nuevaMateria);
-    guardarEnLocalStorage();
-    modal.style.display = 'none';
+function abrirModal(accion, id = null) {
+    modalModo = { accion, id };
     form.reset();
-    contenedorResultado.style.display = 'none';
-    resultadoPrediccion.innerHTML = '';
-    actualizarPantalla();
-});
-
-function eliminarMateria(id) {
-    materias = materias.filter(m => m.id !== id);
-    guardarEnLocalStorage();
-    contenedorResultado.style.display = 'none';
-    resultadoPrediccion.innerHTML = '';
-    actualizarPantalla();
+    llenarPicker();
+    if (accion === 'reemplazar') {
+        const m = materias.find(x => x.id === id);
+        $('modal-titulo').textContent = 'Reemplazar materia';
+        $('modal-sub').textContent = `Sustituirás "${m.nombre}" por una materia que no está en tu plan.`;
+        $('tipo').value = m.tipo;
+        $('creditos').value = m.creditos;
+    } else {
+        $('modal-titulo').textContent = 'Agregar materia fuera de plan';
+        $('modal-sub').textContent = 'Adelanta una materia de tu plan o agrega una que estés cursando por fuera.';
+        $('tipo').value = 'materia';
+        $('creditos').value = 3;
+    }
+    modal.style.display = 'flex';
+    $('nombre').focus();
 }
+const cerrarModal = () => { modal.style.display = 'none'; form.reset(); };
 
-function actualizarPantalla() {
-    if (materias.length === 0) {
-        vacioState.style.display = 'block';
-        workspaceMaterias.style.display = 'none';
-        panelCalculo.style.display = 'none';
-        panelPredicciones.style.display = 'none';
-        return;
+btnAgregar.addEventListener('click', () => abrirModal('agregar'));
+$('btn-cerrar-modal').addEventListener('click', cerrarModal);
+
+form.addEventListener('submit', e => {
+    e.preventDefault();
+    const nombre = $('nombre').value.trim();
+    const tipo = $('tipo').value;
+    const creditos = r2(parseFloat($('creditos').value));
+    if (!(creditos > 0)) return alert('Indica los créditos de la materia (mayor a 0).');
+    const nueva = { id: 'c' + Date.now(), nombre, tipo, creditos, calificacion: 0, esPendiente: true, delPlan: false };
+    const elegido = $('desde-plan').value;
+    if (elegido) {
+        const [p, i] = elegido.split('|');
+        const orig = PLANES[sel.modelo].carreras[sel.carrera].periodos[p][Number(i)];
+        if (orig.n === nombre) { nueva.clave = orig.c; nueva.origen = etiquetaPeriodo(p); }
     }
 
-    vacioState.style.display = 'none';
-    workspaceMaterias.style.display = 'block';
-    panelCalculo.style.display = 'block';
-    panelPredicciones.style.display = 'block';
-    gridMaterias.innerHTML = '';
+    if (modalModo.accion === 'reemplazar') {
+        const idx = materias.findIndex(m => m.id === modalModo.id);
+        const original = materias[idx];
+        nueva.reemplazaA = original.delPlan ? original.nombre : original.reemplazaA;
+        materias[idx] = nueva;
+        if (original.delPlan) quitadas.push(original);
+    } else {
+        materias.push(nueva);
+    }
+    cerrarModal();
+    refrescarTrasCambio();
+});
 
-    // Badge contador
-    if (countMateriasBadge) countMateriasBadge.textContent = `${materias.length} materia${materias.length !== 1 ? 's' : ''}`;
+$('btn-resetear').addEventListener('click', () => {
+    if (!confirm('¿Restablecer este semestre? Se perderán tus calificaciones y cambios y volverá el plan original.')) return;
+    delete guardado.semestres[claveSem()];
+    cargarSemestre();
+});
 
-    materias.forEach(materia => {
-        const card = document.createElement('div');
-        card.className = 'materia-card';
+// Delegación de eventos para tarjetas y lista de quitadas
+gridMaterias.addEventListener('click', e => {
+    const id = e.target.dataset.id;
+    if (e.target.matches('.btn-delete-materia')) quitarMateria(id);
+    if (e.target.matches('.btn-reemplazar-materia')) abrirModal('reemplazar', id);
+});
+listaQuitadas.addEventListener('click', e => {
+    if (e.target.matches('.btn-restaurar')) restaurarMateria(e.target.dataset.id);
+});
+gridMaterias.addEventListener('input', e => {
+    const id = e.target.dataset.id;
+    if (e.target.matches('.slider-calif')) sincronizarValores(id, e.target.value);
+    if (e.target.matches('.input-calif')) sincronizarValores(id, Math.min(100, Math.max(0, parseFloat(e.target.value) || 0)));
+});
+gridMaterias.addEventListener('change', e => {
+    if (!e.target.matches('.chk-pendiente')) return;
+    const m = materias.find(x => x.id === e.target.dataset.id);
+    if (m) { m.esPendiente = e.target.checked; persistir(); }
+});
 
-        let tipoTxt = materia.tipo === 'semana5' ? '5 Semanas' :
-                      materia.tipo === 'semana10' ? '10 Semanas' :
-                      materia.tipo.charAt(0).toUpperCase() + materia.tipo.slice(1);
+// ================== RENDER ==================
+function actualizarPantalla() {
+    const plan = planActual();
+    const tp = totalesDelPlan();
+    const carreraNombre = PLANES[sel.modelo]?.carreras[sel.carrera]?.nombre || '';
+    $('titulo-semestre').textContent = carreraNombre ? `${carreraNombre} · ${etiquetaPeriodo(sel.semestre)}` : 'Materias del Semestre';
 
-        card.innerHTML = `
+    // Totales
+    const tot = {
+        creditos: sumaCreditos(materias),
+        bloques: materias.filter(m => m.tipo === 'bloque').length,
+        optativas: materias.filter(m => m.tipo === 'optativa').length
+    };
+    $('total-creditos').textContent = tot.creditos;
+    $('total-plan').textContent = tp.creditos;
+    $('count-bloque').textContent = tot.bloques;
+    $('plan-bloque').textContent = tp.bloques;
+    $('count-optativa').textContent = tot.optativas;
+    $('plan-optativa').textContent = tp.optativas;
+    $('barra-fill').style.width = `${tp.creditos ? Math.min(100, (tot.creditos / tp.creditos) * 100) : 0}%`;
+    $('count-materias-badge').textContent = `${materias.length} materia${materias.length !== 1 ? 's' : ''}`;
+
+    btnAgregar.disabled = !plan;
+    const dif = r2(tot.creditos - tp.creditos);
+    const nota = $('nota-creditos');
+    nota.textContent = !plan ? '' : dif > 0 ? `${dif} crédito${dif !== 1 ? 's' : ''} más que tu plan` : dif < 0 ? `${-dif} crédito${dif !== -1 ? 's' : ''} menos que tu plan` : 'Igual a tu plan';
+    nota.className = 'nota-creditos' + (dif > 0 ? ' sobre' : '');
+
+    // Estados vacíos
+    const hayDatos = !!plan;
+    $('vacio-state').style.display = materias.length === 0 ? 'block' : 'none';
+    if (!hayDatos) {
+        $('vacio-titulo').textContent = 'Plan aún no cargado';
+        $('vacio-texto').textContent = sel.modelo === 'tec26' ? 'El plan Tec 26 aún no está cargado. Por ahora usa el modelo Tec 21.' : 'Todavía no hay materias registradas para esta combinación.';
+    } else {
+        $('vacio-titulo').textContent = 'Quitaste todas las materias';
+        $('vacio-texto').textContent = 'Restaura alguna desde la lista de abajo o restablece el semestre.';
+    }
+    $('workspace-materias').style.display = materias.length ? 'block' : 'none';
+    $('panel-calculo').style.display = materias.length ? 'block' : 'none';
+    $('panel-predicciones').style.display = materias.length ? 'block' : 'none';
+
+    // Tarjetas
+    gridMaterias.innerHTML = materias.map(m => `
+        <div class="materia-card">
             <div class="materia-header">
-                <input type="text" value="${materia.nombre}" class="materia-title-input" data-id="${materia.id}">
-                <span class="materia-badge">${tipoTxt} &bull; ${materia.creditos} u.c.</span>
+                <div class="materia-titulo">${esc(m.nombre)}${m.delPlan ? '' : `<span class="tag-custom">${m.origen ? 'De ' + esc(m.origen.toLowerCase()) : 'Fuera de plan'}</span>`}</div>
+                ${m.reemplazaA ? `<div class="materia-origen">Reemplaza a: ${esc(m.reemplazaA)}</div>` : ''}
+                <span class="materia-badge">${nombreTipo(m.tipo)} &bull; ${m.creditos} u.c.${m.clave ? ' &bull; ' + esc(m.clave) : ''}</span>
             </div>
             <div class="materia-control">
                 <div class="slider-container">
-                    <input type="range" min="0" max="100" step="1" value="${materia.calificacion}" class="slider-calif" data-id="${materia.id}">
-                    <input type="number" min="0" max="100" value="${materia.calificacion}" class="input-calif" data-id="${materia.id}">
+                    <input type="range" min="0" max="100" step="1" value="${m.calificacion}" class="slider-calif" data-id="${m.id}">
+                    <input type="number" min="0" max="100" value="${m.calificacion}" class="input-calif" data-id="${m.id}">
                 </div>
                 <label class="chk-pendiente-label">
-                    <input type="checkbox" class="chk-pendiente" data-id="${materia.id}" ${materia.esPendiente ? 'checked' : ''}>
+                    <input type="checkbox" class="chk-pendiente" data-id="${m.id}" ${m.esPendiente ? 'checked' : ''}>
                     Considerar como "Pendiente"
                 </label>
             </div>
-            <button class="btn-delete-materia" onclick="eliminarMateria(${materia.id})">Eliminar materia</button>
-        `;
-        gridMaterias.appendChild(card);
-    });
+            <div class="materia-acciones">
+                <button class="btn-reemplazar-materia" data-id="${m.id}">Reemplazar</button>
+                <button class="btn-delete-materia" data-id="${m.id}">Quitar</button>
+            </div>
+        </div>`).join('');
 
-    document.querySelectorAll('.materia-title-input').forEach(input => {
-        input.addEventListener('input', (e) => {
-            const mat = materias.find(m => m.id == e.target.dataset.id);
-            if (mat) { mat.nombre = e.target.value; guardarEnLocalStorage(); }
-        });
-    });
-    document.querySelectorAll('.slider-calif').forEach(slider => {
-        slider.addEventListener('input', (e) => sincronizarValores(e.target.dataset.id, e.target.value));
-    });
-    document.querySelectorAll('.input-calif').forEach(input => {
-        input.addEventListener('input', (e) => {
-            let val = Math.min(100, Math.max(0, parseFloat(e.target.value) || 0));
-            sincronizarValores(e.target.dataset.id, val);
-        });
-    });
-    document.querySelectorAll('.chk-pendiente').forEach(chk => {
-        chk.addEventListener('change', (e) => {
-            const mat = materias.find(m => m.id == e.target.dataset.id);
-            if (mat) { mat.esPendiente = e.target.checked; guardarEnLocalStorage(); }
-        });
-    });
-
-    const totales = materias.reduce((acc, m) => {
-        acc.creditos += m.creditos;
-        if (m.tipo === 'bloque') acc.bloques++;
-        if (m.tipo === 'optativa') acc.optativas++;
-        return acc;
-    }, { creditos: 0, bloques: 0, optativas: 0 });
-
-    totalCreditosTxt.textContent = totales.creditos;
-    countBloqueTxt.textContent = totales.bloques;
-    countOptativaTxt.textContent = totales.optativas;
-
-    // Barra de progreso
-    if (barraFill) barraFill.style.width = `${Math.min(100, (totales.creditos / 18) * 100)}%`;
+    // Quitadas
+    $('seccion-quitadas').style.display = quitadas.length ? 'block' : 'none';
+    listaQuitadas.innerHTML = quitadas.map(m => `
+        <div class="item-quitada">
+            <span>${esc(m.nombre)} &bull; ${nombreTipo(m.tipo)} &bull; ${m.creditos} u.c.</span>
+            <button class="btn-restaurar" data-id="${m.id}">Restaurar</button>
+        </div>`).join('');
 }
 
+// ================== PROMEDIO Y PREDICCIÓN ==================
 function sincronizarValores(id, valor) {
-    const mat = materias.find(m => m.id == id);
-    if (mat) { mat.calificacion = parseFloat(valor); guardarEnLocalStorage(); }
-    document.querySelectorAll(`.slider-calif[data-id="${id}"]`).forEach(el => el.value = valor);
-    document.querySelectorAll(`.input-calif[data-id="${id}"]`).forEach(el => el.value = valor);
+    const m = materias.find(x => x.id === id);
+    if (m) { m.calificacion = parseFloat(valor); persistir(); }
+    document.querySelectorAll(`.slider-calif[data-id="${id}"], .input-calif[data-id="${id}"]`).forEach(el => {
+        if (document.activeElement !== el) el.value = valor;
+    });
     if (contenedorResultado.style.display === 'block') calcularPromedio();
 }
 
 function calcularPromedio() {
-    const sumaPonderada = materias.reduce((sum, m) => sum + (m.calificacion * m.creditos), 0);
-    const totalCreditos = materias.reduce((sum, m) => sum + m.creditos, 0);
-    const promedio = sumaPonderada / totalCreditos;
-    promedioFinalTxt.textContent = promedio.toFixed(2);
+    const total = sumaCreditos(materias);
+    const suma = materias.reduce((s, m) => s + m.calificacion * m.creditos, 0);
+    $('promedio-final').textContent = total ? (suma / total).toFixed(2) : '0.00';
 }
+$('btn-calcular').addEventListener('click', () => { calcularPromedio(); contenedorResultado.style.display = 'block'; });
 
-btnCalcular.addEventListener('click', () => { calcularPromedio(); contenedorResultado.style.display = 'block'; });
-
-btnPredecir.addEventListener('click', () => {
-    const meta = parseFloat(metaPromedioInput.value);
+$('btn-predecir').addEventListener('click', () => {
+    const meta = parseFloat($('meta-promedio').value);
     if (isNaN(meta) || meta < 0 || meta > 100) {
         resultadoPrediccion.innerHTML = `<span class="alerta-prediccion">Ingresa una meta válida entre 0 y 100.</span>`;
         return;
     }
-    const totalCreditosSemestre = materias.reduce((sum, m) => sum + m.creditos, 0);
-    const materiasFijas = materias.filter(m => !m.esPendiente);
-    const materiasPendientes = materias.filter(m => m.esPendiente);
-
-    if (materiasPendientes.length === 0) {
+    const totalCreditos = sumaCreditos(materias);
+    const fijas = materias.filter(m => !m.esPendiente);
+    const pendientes = materias.filter(m => m.esPendiente);
+    if (!pendientes.length) {
         resultadoPrediccion.innerHTML = `<span class="alerta-prediccion">No tienes materias marcadas como "Pendiente".</span>`;
         return;
     }
+    const asegurados = fijas.reduce((s, m) => s + m.calificacion * m.creditos, 0);
+    const credPend = sumaCreditos(pendientes);
+    const nota = (meta * totalCreditos - asegurados) / credPend;
 
-    const puntosAsegurados = materiasFijas.reduce((sum, m) => sum + (m.calificacion * m.creditos), 0);
-    const puntosRequeridosTotales = meta * totalCreditosSemestre;
-    const puntosFaltantes = puntosRequeridosTotales - puntosAsegurados;
-    const creditosPendientesTotales = materiasPendientes.reduce((sum, m) => sum + m.creditos, 0);
-    const notaNecesaria = puntosFaltantes / creditosPendientesTotales;
-
-    if (notaNecesaria > 100) {
-        resultadoPrediccion.innerHTML = `<span class="alerta-prediccion">Matemáticamente imposible. Necesitarías un promedio de <strong>${notaNecesaria.toFixed(1)}</strong> en tus materias pendientes para alcanzar la meta de ${meta}.</span>`;
-    } else if (notaNecesaria < 70) {
-        resultadoPrediccion.innerHTML = `
-            <div class="exito-prediccion" style="margin-bottom:6px;">Escenario muy favorable</div>
-            Solo necesitas <strong>aprobar</strong> tus ${materiasPendientes.length} materias pendientes con la calificación mínima reglamentaria (<strong>70</strong>) para superar tu meta de ${meta}.
-        `;
+    if (nota > 100) {
+        resultadoPrediccion.innerHTML = `<span class="alerta-prediccion">Matemáticamente imposible. Necesitarías un promedio de <strong>${nota.toFixed(1)}</strong> en tus materias pendientes para alcanzar la meta de ${meta}.</span>`;
+    } else if (nota < 70) {
+        resultadoPrediccion.innerHTML = `<div class="exito-prediccion" style="margin-bottom:6px;">Escenario muy favorable</div>Solo necesitas <strong>aprobar</strong> tus ${pendientes.length} materias pendientes con la calificación mínima reglamentaria (<strong>70</strong>) para superar tu meta de ${meta}.`;
     } else {
-        resultadoPrediccion.innerHTML = `
-            <div class="exito-prediccion" style="margin-bottom:6px;">Escenario alcanzable</div>
-            Para promediar <strong>${meta}</strong>, necesitas obtener al menos <strong style="font-size:15px;">${notaNecesaria.toFixed(1)}</strong> en promedio en tus materias pendientes.
-        `;
+        resultadoPrediccion.innerHTML = `<div class="exito-prediccion" style="margin-bottom:6px;">Escenario alcanzable</div>Para promediar <strong>${meta}</strong>, necesitas obtener al menos <strong style="font-size:15px;">${nota.toFixed(1)}</strong> en promedio en tus materias pendientes.`;
     }
 });
 
-actualizarPantalla();
+// ================== INICIO ==================
+cargarSemestre();
